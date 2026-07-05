@@ -1,0 +1,23 @@
+# Core numerics / vision
+numpy>=1.26,<2.0
+opencv-python-headless>=4.9
+mediapipe>=0.10.14
+
+# Audio analysis
+librosa>=0.10.2
+soundfile>=0.12
+
+# Backend / config
+fastapi>=0.111
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+PyYAML>=6.0
+python-multipart>=0.0.9
+
+# Frontend
+streamlit>=1.35
+httpx>=0.27
+
+# Tests
+pytest>=8.2

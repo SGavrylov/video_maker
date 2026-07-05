@@ -1,0 +1,109 @@
+# dance_shorts_pipeline — default configuration.
+# Every tunable threshold of the pipeline lives here.
+# Override the file location with DSP_CONFIG=/path/to/config.yaml
+# or override individual values with env vars, e.g. DSP_ANALYSIS__SAMPLE_FPS=2
+
+paths:
+  data_dir: data
+  outputs_dir: outputs
+  db_path: data/pipeline.sqlite3
+  thumbnails_dirname: thumbnails
+
+inspection:
+  thumbnail_every_seconds: 5.0
+  thumbnail_width: 320
+
+analysis:
+  # How many frames per second are sampled for motion / quality analysis.
+  sample_fps: 3.0
+  # Pose is heavier; run it on every Nth analysis sample.
+  pose_sample_stride: 1
+  # Frames are downscaled to this width before optical flow.
+  flow_width: 320
+  # Audio is decoded to mono at this rate for librosa.
+  audio_sample_rate: 22050
+
+segments:
+  candidate_durations: [15.0, 20.0, 30.0, 45.0]
+  window_stride_seconds: 5.0
+  # Snap a candidate start to the nearest audio beat within this window.
+  beat_snap_seconds: 1.0
+  # Maximum temporal IoU allowed between two accepted candidates.
+  max_overlap: 0.30
+  max_candidates: 10
+  min_candidates: 5
+  # Candidates scoring below this are dropped before selection.
+  min_total_score: 20.0
+
+scoring:
+  weights:
+    motion: 0.35
+    audio_energy: 0.20
+    dancer_visibility: 0.25
+    framing: 0.10
+    visual_quality: 0.10
+  # Robust normalisation percentiles for motion / audio energy.
+  norm_low_percentile: 10.0
+  norm_high_percentile: 90.0
+  # Dancer bounding-box area (fraction of frame) considered well framed.
+  framing_area_low: 0.08
+  framing_area_high: 0.70
+  # Mean luma (0-255) considered "good exposure".
+  brightness_low: 40.0
+  brightness_high: 210.0
+  # Laplacian variance below this is considered blurry.
+  sharpness_blur_threshold: 25.0
+  sharpness_good: 150.0
+  # Mean flow magnitude (px/frame at flow_width) below this is "static".
+  static_motion_threshold: 0.15
+
+crop:
+  # Fraction of the source height each mode keeps (before 9:16 aspect fit).
+  mode_height_fraction:
+    full_body: 1.0
+    upper_body: 0.72
+    close_up: 0.52
+  default_mode: full_body
+  # EMA smoothing factor for the dancer centre (higher = snappier).
+  ema_alpha: 0.15
+  # Maximum crop-centre movement in pixels per frame (at source resolution).
+  max_center_speed_px: 14.0
+  # Keep using the last reliable position for this long after detection loss.
+  hold_last_position_seconds: 1.5
+  # Run pose on every Nth frame during rendering, interpolate in between.
+  render_pose_stride: 2
+
+zoom:
+  enabled_by_default: false
+  duration_seconds: 0.8
+  max_scale: 1.15
+  # Do not place the zoom event inside the first/last margin of a segment.
+  edge_margin_seconds: 1.5
+
+overlay:
+  font_size: 64
+  opacity: 0.9
+  fade_in_seconds: 0.4
+  fade_out_seconds: 0.4
+  background_box: true
+  box_opacity: 0.45
+  # Vertical safe margin as a fraction of output height (YouTube Shorts UI).
+  safe_margin_fraction: 0.12
+  font_file: ""   # empty = auto-detect a DejaVu font
+
+render:
+  output_width: 1080
+  output_height: 1920
+  video_codec: libx264
+  crf: 20
+  preset: medium
+  audio_bitrate: 128k
+  pixel_format: yuv420p
+
+api:
+  host: 0.0.0.0
+  port: 8000
+
+logging:
+  level: INFO
+  json_logs: false
