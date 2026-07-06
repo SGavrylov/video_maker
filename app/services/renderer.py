@@ -23,10 +23,12 @@ import cv2
 import numpy as np
 
 from app.models import db
-from app.models.schemas import OverlaySettings, ZoomSettings
+from app.models.schemas import OverlaySettings, SubtitleSettings, ZoomSettings
 from app.services import crop as crop_math
+from app.services import subtitles as subtitles_svc
 from app.services.overlay import build_drawtext_filter
 from app.services.pose import PoseTracker
+from app.services.transcription import transcript_from_row
 from app.settings import ZoomConfig, get_settings
 from app.utils.ffmpeg import ensure_ffmpeg_available
 from app.utils.logging import get_logger
@@ -221,14 +223,18 @@ def _render_pass(
         log.info("zoom event planned", at=round(zoom_start, 2), scale=zoom_cfg.max_scale)
 
     with tempfile.TemporaryDirectory(prefix="dsp_render_") as tmp:
-        filter_expr: str | None = None
+        filters: list[str] = []
         if render.get("overlay"):
             overlay = OverlaySettings.model_validate(render["overlay"])
             textfile = Path(tmp) / "overlay.txt"
             textfile.write_text(overlay.text, encoding="utf-8")
-            filter_expr = build_drawtext_filter(
-                overlay, duration, out_h, settings.overlay, textfile
+            filters.append(
+                build_drawtext_filter(overlay, duration, out_h, settings.overlay, textfile)
             )
+        subtitle_filter = _subtitles_filter(video, segment, render, out_w, out_h, Path(tmp))
+        if subtitle_filter:
+            filters.append(subtitle_filter)
+        filter_expr = ",".join(filters) if filters else None
 
         cmd = _ffmpeg_command(
             video, segment, out_path, out_w, out_h, fps, duration, filter_expr, settings
@@ -278,6 +284,52 @@ def _render_pass(
         if frames_written == 0:
             raise RenderError("No frames were written (segment outside video bounds?)")
         log.info("encoded", frames=frames_written, output=str(out_path))
+
+
+def _subtitles_filter(
+    video: dict,
+    segment: dict,
+    render: dict,
+    out_w: int,
+    out_h: int,
+    tmp_dir: Path,
+) -> str | None:
+    """Build the FFmpeg ``subtitles`` filter for word-level captions, if any.
+
+    Requires a stored Whisper transcript for the video; when it is missing
+    (or the segment contains no speech) the render proceeds without captions.
+    """
+    if not render.get("subtitles"):
+        return None
+    sub_settings = SubtitleSettings.model_validate(render["subtitles"])
+    if not sub_settings.enabled:
+        return None
+
+    row = db.get_transcript(video["id"])
+    if row is None:
+        log.warning(
+            "subtitles requested but no transcript exists; run `transcribe` first",
+            video_id=video["id"],
+        )
+        return None
+    transcript = transcript_from_row(row)
+
+    cfg = get_settings().subtitles.model_copy()
+    if sub_settings.font_size is not None:
+        cfg.font_size = sub_settings.font_size
+    if sub_settings.max_words_per_caption is not None:
+        cfg.max_words_per_caption = sub_settings.max_words_per_caption
+
+    ass_doc = subtitles_svc.build_segment_subtitles(
+        transcript, segment["start_time"], segment["end_time"], out_w, out_h, cfg
+    )
+    if ass_doc is None:
+        log.info("no speech inside this segment; skipping captions")
+        return None
+    ass_path = tmp_dir / "captions.ass"
+    ass_path.write_text(ass_doc, encoding="utf-8")
+    escaped = str(ass_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    return f"subtitles=filename='{escaped}'"
 
 
 def _zoom_config(zoom: dict | None, defaults: ZoomConfig) -> ZoomConfig | None:

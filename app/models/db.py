@@ -40,6 +40,7 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
         with _lock:
             if key not in _initialized_paths:
                 conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+                _migrate(conn)
                 conn.commit()
                 _initialized_paths.add(key)
         yield conn
@@ -49,6 +50,22 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that CREATE TABLE IF NOT EXISTS cannot add to existing DBs."""
+    for table, column, decl in (
+        ("segments", "speech_score", "REAL"),
+        ("segments", "key_moment", "REAL"),
+        ("segments", "keyframe_path", "TEXT"),
+        ("segments", "edited_frame_path", "TEXT"),
+        ("segments", "preview_error", "TEXT"),
+        ("renders", "subtitles_json", "TEXT"),
+    ):
+        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            log.info("schema migrated", table=table, added=column)
 
 
 # ---------------------------------------------------------------------------
@@ -131,15 +148,15 @@ def replace_segments(video_id: int, segments: list[dict[str, Any]]) -> list[int]
                 INSERT INTO segments (video_id, start_time, end_time, duration,
                     total_score, motion_score, audio_energy_score,
                     dancer_visibility_score, framing_score, visual_quality_score,
-                    starts_on_beat, reason)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    starts_on_beat, speech_score, key_moment, reason)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     video_id, seg["start_time"], seg["end_time"], seg["duration"],
                     seg["total_score"], seg["motion_score"], seg.get("audio_energy_score"),
                     seg["dancer_visibility_score"], seg["framing_score"],
                     seg["visual_quality_score"], int(seg.get("starts_on_beat", False)),
-                    seg["reason"],
+                    seg.get("speech_score"), seg.get("key_moment"), seg["reason"],
                 ),
             )
             ids.append(int(cur.lastrowid))
@@ -161,6 +178,20 @@ def get_segment(segment_id: int) -> dict[str, Any] | None:
         return dict(row) if row else None
 
 
+def update_segment_preview(segment_id: int, **fields: Any) -> None:
+    """Update keyframe/edited-preview bookkeeping on one segment."""
+    allowed = {"keyframe_path", "edited_frame_path", "preview_error"}
+    updates = {k: v for k, v in fields.items() if k in allowed}
+    if not updates:
+        return
+    sets = ", ".join(f"{k} = ?" for k in updates)
+    with connect() as conn:
+        conn.execute(
+            f"UPDATE segments SET {sets} WHERE id = ?",
+            [*updates.values(), segment_id],
+        )
+
+
 # ---------------------------------------------------------------------------
 # renders
 # ---------------------------------------------------------------------------
@@ -171,6 +202,7 @@ def create_render(
     crop_mode: str,
     overlay: dict[str, Any] | None,
     zoom: dict[str, Any] | None,
+    subtitles: dict[str, Any] | None = None,
     output_width: int | None = None,
     output_height: int | None = None,
 ) -> int:
@@ -178,13 +210,14 @@ def create_render(
         cur = conn.execute(
             """
             INSERT INTO renders (video_id, segment_id, crop_mode, overlay_json, zoom_json,
-                                 output_width, output_height)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                                 subtitles_json, output_width, output_height)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 video_id, segment_id, crop_mode,
                 json.dumps(overlay) if overlay else None,
                 json.dumps(zoom) if zoom else None,
+                json.dumps(subtitles) if subtitles else None,
                 output_width, output_height,
             ),
         )
@@ -227,4 +260,44 @@ def _render_row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["overlay"] = json.loads(data.pop("overlay_json")) if data.get("overlay_json") else None
     data["zoom"] = json.loads(data.pop("zoom_json")) if data.get("zoom_json") else None
+    data["subtitles"] = (
+        json.loads(data.pop("subtitles_json")) if data.get("subtitles_json") else None
+    )
+    data.pop("subtitles_json", None)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# transcripts
+# ---------------------------------------------------------------------------
+
+def save_transcript(
+    video_id: int,
+    language: str | None,
+    model: str | None,
+    segments: list[dict[str, Any]],
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO transcripts (video_id, language, model, segments_json)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(video_id) DO UPDATE SET
+                language=excluded.language, model=excluded.model,
+                segments_json=excluded.segments_json,
+                created_at=datetime('now')
+            """,
+            (video_id, language, model, json.dumps(segments)),
+        )
+
+
+def get_transcript(video_id: int) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM transcripts WHERE video_id = ?", (video_id,)
+        ).fetchone()
+    if row is None:
+        return None
+    data = dict(row)
+    data["segments"] = json.loads(data.pop("segments_json"))
     return data

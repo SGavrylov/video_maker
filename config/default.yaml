@@ -36,12 +36,15 @@ segments:
   min_total_score: 20.0
 
 scoring:
+  # Weights are renormalised over the available components, so they do not
+  # need to sum to 1.0 (speech only contributes when a transcript exists).
   weights:
     motion: 0.35
     audio_energy: 0.20
     dancer_visibility: 0.25
     framing: 0.10
     visual_quality: 0.10
+    speech: 0.10
   # Robust normalisation percentiles for motion / audio energy.
   norm_low_percentile: 10.0
   norm_high_percentile: 90.0
@@ -56,6 +59,55 @@ scoring:
   sharpness_good: 150.0
   # Mean flow magnitude (px/frame at flow_width) below this is "static".
   static_motion_threshold: 0.15
+  # A window whose seconds are covered by speech at this mean fraction (or
+  # more) gets the full 100 speech score.
+  speech_full_coverage: 0.5
+
+transcription:
+  # Transcribe automatically during `analyze` when faster-whisper is
+  # installed and the video has audio. `transcribe` (CLI) / POST
+  # /videos/{id}/transcribe always work regardless of this flag.
+  enabled_in_analysis: true
+  # faster-whisper model size: tiny | base | small | medium | large-v3
+  model_size: small
+  device: auto          # auto | cpu | cuda
+  compute_type: int8    # int8 is fast + accurate enough on CPU
+  language: ""          # empty = auto-detect
+  beam_size: 5
+
+subtitles:
+  # Burn word-level animated captions into renders by default?
+  enabled_by_default: false
+  max_words_per_caption: 4
+  max_caption_seconds: 3.0
+  # Start a new caption when the gap between two words exceeds this.
+  max_word_gap_seconds: 0.8
+  font_name: DejaVu Sans
+  font_size: 66
+  text_color: "#FFFFFF"       # words after they are spoken
+  highlight_color: "#FFD400"  # karaoke fill as each word is spoken
+  outline: 3
+  # Vertical position of the caption baseline, as a fraction of output
+  # height from the bottom (kept above the Shorts UI).
+  margin_fraction: 0.18
+
+frame_edit:
+  # After analysis, extract one keyframe at each candidate's key moment and
+  # generate an AI-edited preview of it via a Hugging Face Space running
+  # Qwen Image Edit. Requires `gradio_client` and network access; every
+  # failure degrades to "no preview" without breaking the pipeline.
+  enabled_in_analysis: true
+  space: Gavss/Qwen-Image-Edit-2509-LoRAs-Fast
+  # Gradio endpoint and parameter names on that Space (override if the
+  # Space's API differs).
+  api_name: /infer
+  image_param: input_image
+  prompt_param: prompt
+  prompt: "Change the hair to pink."
+  # Extra fixed keyword parameters forwarded to the Space, e.g.
+  # {num_inference_steps: 8, seed: 0}
+  extra_params: {}
+  timeout_seconds: 180
 
 crop:
   # Fraction of the source height each mode keeps (before 9:16 aspect fit).

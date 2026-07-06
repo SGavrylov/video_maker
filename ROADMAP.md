@@ -2,9 +2,12 @@
 
 The MVP is deliberately local, single-process and human-in-the-loop. Planned evolution, roughly in order of value:
 
+## Done
+
+1. ~~**Whisper transcription & subtitle generation**~~ — ✅ implemented: `transcribe` CLI command / `POST /videos/{id}/transcribe` run faster-whisper with word timestamps, transcripts persist in SQLite, speech coverage is a scoring component, and `--subtitles` burns word-level karaoke captions (ASS/libass) into renders.
+
 ## Near term
 
-1. **Whisper transcription & subtitle generation** — transcribe the audio track, burn word-level animated captions into Shorts, and use speech segments as an additional candidate signal.
 2. **AI-generated hooks and captions** — replace the fixed text templates with LLM-suggested hooks based on the segment's motion profile, transcript and music mood; user still approves.
 3. **Multi-person dancer selection** — detect all people (`num_poses > 1`), let the user click the dancer to follow, keep identity across frames (simple IoU/embedding tracker).
 4. **Better virality ranking from user feedback** — record which suggested segments the user accepts/rejects and fit the scoring weights to those choices (simple logistic regression first).

@@ -55,6 +55,7 @@ class ScoreWeights(BaseModel):
     dancer_visibility: float = 0.25
     framing: float = 0.10
     visual_quality: float = 0.10
+    speech: float = 0.10
 
 
 class ScoringConfig(BaseModel):
@@ -68,6 +69,40 @@ class ScoringConfig(BaseModel):
     sharpness_blur_threshold: float = 25.0
     sharpness_good: float = 150.0
     static_motion_threshold: float = 0.15
+    speech_full_coverage: float = 0.5
+
+
+class TranscriptionConfig(BaseModel):
+    enabled_in_analysis: bool = True
+    model_size: str = "small"
+    device: str = "auto"
+    compute_type: str = "int8"
+    language: str = ""
+    beam_size: int = 5
+
+
+class SubtitlesConfig(BaseModel):
+    enabled_by_default: bool = False
+    max_words_per_caption: int = 4
+    max_caption_seconds: float = 3.0
+    max_word_gap_seconds: float = 0.8
+    font_name: str = "DejaVu Sans"
+    font_size: int = 66
+    text_color: str = "#FFFFFF"
+    highlight_color: str = "#FFD400"
+    outline: int = 3
+    margin_fraction: float = 0.18
+
+
+class FrameEditConfig(BaseModel):
+    enabled_in_analysis: bool = True
+    space: str = "Gavss/Qwen-Image-Edit-2509-LoRAs-Fast"
+    api_name: str = "/infer"
+    image_param: str = "input_image"
+    prompt_param: str = "prompt"
+    prompt: str = "Change the hair to pink."
+    extra_params: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: float = 180.0
 
 
 class CropConfig(BaseModel):
@@ -129,6 +164,9 @@ class Settings(BaseSettings):
     analysis: AnalysisConfig = AnalysisConfig()
     segments: SegmentsConfig = SegmentsConfig()
     scoring: ScoringConfig = ScoringConfig()
+    transcription: TranscriptionConfig = TranscriptionConfig()
+    subtitles: SubtitlesConfig = SubtitlesConfig()
+    frame_edit: FrameEditConfig = FrameEditConfig()
     crop: CropConfig = CropConfig()
     zoom: ZoomConfig = ZoomConfig()
     overlay: OverlayConfig = OverlayConfig()

@@ -65,6 +65,11 @@ class SegmentInfo(BaseModel):
     dancer_visibility_score: float
     framing_score: float
     visual_quality_score: float
+    speech_score: float | None = None
+    key_moment: float | None = None
+    keyframe_path: str | None = None
+    edited_frame_path: str | None = None
+    preview_error: str | None = None
     starts_on_beat: bool = False
     reason: str
 
@@ -96,12 +101,36 @@ class ZoomSettings(BaseModel):
     max_scale: float = Field(default=1.15, gt=1.0, le=2.0)
 
 
+class SubtitleSettings(BaseModel):
+    """Word-level animated captions from the video's Whisper transcript."""
+
+    enabled: bool = True
+    font_size: int | None = Field(default=None, ge=12, le=200)
+    max_words_per_caption: int | None = Field(default=None, ge=1, le=12)
+
+
+class TranscriptSegmentInfo(BaseModel):
+    text: str
+    start: float
+    end: float
+    words: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TranscriptInfo(BaseModel):
+    video_id: int
+    language: str | None = None
+    model: str | None = None
+    segments: list[TranscriptSegmentInfo]
+    created_at: str | None = None
+
+
 class RenderRequest(BaseModel):
     video_id: int
     segment_id: int
     crop_mode: CropMode = CropMode.full_body
     overlay: OverlaySettings | None = None
     zoom: ZoomSettings | None = None
+    subtitles: SubtitleSettings | None = None
     output_width: int | None = Field(default=None, ge=240, le=2160)
     output_height: int | None = Field(default=None, ge=426, le=3840)
 
@@ -113,6 +142,7 @@ class RenderInfo(BaseModel):
     crop_mode: str
     overlay: dict[str, Any] | None = None
     zoom: dict[str, Any] | None = None
+    subtitles: dict[str, Any] | None = None
     output_width: int | None = None
     output_height: int | None = None
     output_path: str | None = None

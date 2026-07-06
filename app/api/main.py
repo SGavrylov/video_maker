@@ -21,13 +21,20 @@ from app.models.schemas import (
     RenderRequest,
     SegmentInfo,
     TEXT_TEMPLATES,
+    TranscriptInfo,
     VideoInfo,
 )
 from app.services.inspector import inspect_video, thumbnail_for_time
+from app.services.transcription import whisper_available
 from app.settings import get_settings
 from app.utils.logging import configure_logging, get_logger
 from app.utils.naming import sanitize_stem
-from app.workers.queue import enqueue_analysis, enqueue_render
+from app.workers.queue import (
+    enqueue_analysis,
+    enqueue_previews,
+    enqueue_render,
+    enqueue_transcription,
+)
 
 settings = get_settings()
 configure_logging(settings.logging.level, settings.logging.json_logs)
@@ -103,6 +110,9 @@ def analyze(video_id: int) -> VideoInfo:
         raise HTTPException(409, "Analysis already running")
     db.set_video_status(video_id, "analyzing")
     enqueue_analysis(video_id)
+    if settings.frame_edit.enabled_in_analysis:
+        # single worker thread -> runs right after the analysis job
+        enqueue_previews(video_id)
     refreshed = db.get_video(video_id)
     assert refreshed is not None
     return VideoInfo.model_validate(refreshed)
@@ -113,6 +123,59 @@ def segments(video_id: int) -> list[SegmentInfo]:
     if db.get_video(video_id) is None:
         raise HTTPException(404, "Video not found")
     return [SegmentInfo.model_validate(s) for s in db.list_segments(video_id)]
+
+
+@app.post("/videos/{video_id}/transcribe")
+def transcribe(video_id: int, force: bool = False) -> dict[str, str]:
+    """Queue Whisper transcription; poll GET /videos/{id}/transcript for the result."""
+    video = db.get_video(video_id)
+    if video is None:
+        raise HTTPException(404, "Video not found")
+    if not whisper_available():
+        raise HTTPException(501, "faster-whisper is not installed on the server")
+    if not video["has_audio"]:
+        raise HTTPException(422, "Video has no audio track")
+    enqueue_transcription(video_id, force=force)
+    return {"status": "queued"}
+
+
+@app.get("/videos/{video_id}/transcript", response_model=TranscriptInfo)
+def transcript(video_id: int) -> TranscriptInfo:
+    if db.get_video(video_id) is None:
+        raise HTTPException(404, "Video not found")
+    row = db.get_transcript(video_id)
+    if row is None:
+        raise HTTPException(404, "No transcript yet — POST /videos/{id}/transcribe first")
+    return TranscriptInfo.model_validate(row)
+
+
+@app.post("/videos/{video_id}/previews")
+def previews(video_id: int, force: bool = False) -> dict[str, str]:
+    """Queue keyframe extraction + AI-edited previews for all segments."""
+    if db.get_video(video_id) is None:
+        raise HTTPException(404, "Video not found")
+    if not db.list_segments(video_id):
+        raise HTTPException(409, "No segments yet — run analysis first")
+    enqueue_previews(video_id, force=force)
+    return {"status": "queued"}
+
+
+@app.get("/segments/{segment_id}/preview")
+def segment_preview(segment_id: int, kind: str = "edited") -> FileResponse:
+    """Serve a segment's keyframe (`kind=keyframe`) or AI-edited preview."""
+    segment = db.get_segment(segment_id)
+    if segment is None:
+        raise HTTPException(404, "Segment not found")
+    if kind not in ("edited", "keyframe"):
+        raise HTTPException(422, "kind must be 'edited' or 'keyframe'")
+    path_value = segment.get("edited_frame_path" if kind == "edited" else "keyframe_path")
+    if not path_value:
+        raise HTTPException(404, f"No {kind} preview for this segment yet")
+    path = Path(path_value)
+    if not path.is_file():
+        raise HTTPException(410, "Preview file no longer exists")
+    media_type = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(path, media_type=media_type)
 
 
 @app.get("/videos/{video_id}/thumbnail")
@@ -143,6 +206,7 @@ def create_render(req: RenderRequest) -> RenderInfo:
         crop_mode=req.crop_mode.value,
         overlay=req.overlay.model_dump() if req.overlay else None,
         zoom=req.zoom.model_dump() if req.zoom and req.zoom.enabled else None,
+        subtitles=req.subtitles.model_dump() if req.subtitles and req.subtitles.enabled else None,
         output_width=req.output_width,
         output_height=req.output_height,
     )

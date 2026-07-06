@@ -12,8 +12,10 @@ from __future__ import annotations
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
+from app.services.frame_edit import generate_segment_previews
 from app.services.renderer import render_segment
 from app.services.segmenter import analyze_video
+from app.services.transcription import transcribe_and_store
 from app.utils.logging import get_logger
 
 log = get_logger(__name__)
@@ -34,6 +36,18 @@ def enqueue_analysis(video_id: int) -> Future:
     """Queue Stage-2 analysis; status is tracked on the videos row."""
     log.info("analysis queued", video_id=video_id)
     return _get_executor().submit(_safe, analyze_video, video_id)
+
+
+def enqueue_transcription(video_id: int, force: bool = False) -> Future:
+    """Queue Whisper transcription; the result lands in the transcripts table."""
+    log.info("transcription queued", video_id=video_id)
+    return _get_executor().submit(_safe, transcribe_and_store, video_id, force)
+
+
+def enqueue_previews(video_id: int, force: bool = False) -> Future:
+    """Queue keyframe extraction + AI-edited previews for a video's segments."""
+    log.info("segment previews queued", video_id=video_id)
+    return _get_executor().submit(_safe, generate_segment_previews, video_id, force)
 
 
 def enqueue_render(render_id: int) -> Future:

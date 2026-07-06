@@ -132,6 +132,27 @@ def extract_thumbnails(
     return thumbs
 
 
+def extract_frame(
+    video_path: str | Path, t: float, out_path: str | Path
+) -> Path:
+    """Extract the single frame nearest to ``t`` seconds as a JPEG."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    run_ffmpeg(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-ss", f"{max(0.0, t):.3f}",
+            "-i", str(video_path),
+            "-frames:v", "1",
+            "-q:v", "2",
+            str(out_path),
+        ]
+    )
+    if not out_path.is_file() or out_path.stat().st_size == 0:
+        raise FFmpegError(f"No frame could be extracted at t={t:.2f}s from {video_path}")
+    return out_path
+
+
 def extract_audio_wav(
     video_path: str | Path, out_wav: str | Path, sample_rate: int
 ) -> Path | None:

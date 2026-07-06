@@ -12,7 +12,9 @@ long video ──▶ analyze ──▶ 5–10 scored candidates ──▶ you pi
 ## Features
 
 - **Stage 1 – Inspection**: duration, fps, resolution, frame count, audio availability, thumbnails every N seconds → SQLite.
-- **Stage 2 – Candidate generation**: audio beats + RMS energy (librosa), motion intensity (dense optical flow), dancer visibility & framing (MediaPipe Pose), dark/blur penalties. Windows of 15/20/30/45 s, overlap suppression, 0–100 scores with a human-readable *reason* per segment.
+- **Stage 2 – Candidate generation**: audio beats + RMS energy (librosa), motion intensity (dense optical flow), dancer visibility & framing (MediaPipe Pose), speech coverage (Whisper transcript), dark/blur penalties. Windows of 15/20/30/45 s, overlap suppression, 0–100 scores with a human-readable *reason* per segment.
+- **Transcription (optional)**: faster-whisper with word-level timestamps; transcripts are stored once per video in SQLite, feed the speech scoring signal and power burned-in **word-by-word karaoke captions** (ASS/libass) in renders. Everything degrades gracefully when `faster-whisper` isn't installed or the video is silent.
+- **AI-edited segment previews (optional)**: each candidate stores its *key moment* (strongest-motion second); one frame is extracted there and sent to a Qwen Image Edit Hugging Face Space (`Gavss/Qwen-Image-Edit-2509-LoRAs-Fast`) with the prompt *"Change the hair to pink."* — the edited image shows up next to the segment in the UI. Needs `gradio_client` + network; failures just leave the segment without a preview.
 - **Stage 3 – Smart crop**: pose-based dancer centre (shoulders/hips/face), EMA smoothing + per-frame speed limit, hold-last-position fallback on detection loss, crop always inside frame. Modes: `full_body` (default), `upper_body`, `close_up`.
 - **Stage 4 – Text overlay**: top/center/bottom, font size, opacity, fade in/out, timing window, background box; 4 built-in templates (manual selection, no LLM).
 - **Stage 5 – Zoom**: one smooth 0.8 s, 1.0→1.15x cosine-eased zoom event at the strongest movement moment, following the dancer centre.
@@ -52,8 +54,10 @@ python scripts/make_sample_video.py --out data/sample_dance.mp4 --duration 60
 python -m app.cli inspect data/sample_dance.mp4     # stage 1
 python -m app.cli analyze data/sample_dance.mp4     # stage 2 → prints candidates
 python -m app.cli segments data/sample_dance.mp4    # list stored candidates
+python -m app.cli transcribe data/sample_dance.mp4  # Whisper transcript (word timestamps)
+python -m app.cli previews  data/sample_dance.mp4   # keyframes + AI-edited previews
 python -m app.cli render  data/sample_dance.mp4 --segment-id 3 \
-    --crop-mode full_body --text-template best_part --zoom
+    --crop-mode full_body --text-template best_part --zoom --subtitles
 python -m app.cli run data/sample_dance.mp4 --top 3 # whole flow, render top 3
 ```
 
@@ -78,11 +82,14 @@ Each candidate window gets five 0–100 components, combined as:
 
 ```
 score = motion·0.35 + audio_energy·0.20 + dancer_visibility·0.25
-      + framing·0.10 + visual_quality·0.10
+      + framing·0.10 + visual_quality·0.10 (+ speech·0.10)
 ```
+
+(Weights are renormalised over the available components, so they need not sum to 1.)
 
 - **motion** — mean optical-flow magnitude vs the whole video's 10th–90th percentile range
 - **audio_energy** — mean RMS vs the same robust range; *missing audio removes this weight and renormalises the rest*
+- **speech** — mean fraction of the window covered by transcribed speech (only when a Whisper transcript exists; missing transcript removes the weight)
 - **dancer_visibility** — % of sampled frames with a detected pose
 - **framing** — how well the dancer's bbox area sits in the configured "good" range
 - **visual_quality** — brightness in a good exposure band + Laplacian sharpness (dark/blurry penalised)
@@ -103,6 +110,9 @@ app/
   services/
     inspector.py         stage 1: probe + thumbnails
     audio_analysis.py    stage 2: RMS energy + beats (librosa)
+    transcription.py     Whisper transcript (faster-whisper, optional) + speech signal
+    subtitles.py         word-level karaoke captions (ASS builder)
+    frame_edit.py        keyframe extraction + Qwen Image Edit previews (optional)
     visual_analysis.py   stage 2: optical flow, brightness, sharpness, pose timeline
     scoring.py           stage 2: pure scoring formula + NMS + reason text
     segmenter.py         stage 2: sliding windows → stored candidates
@@ -120,9 +130,30 @@ docker/Dockerfile, docker-compose.yml
 data/ (inputs, DB, thumbnails, models)   outputs/ (rendered MP4s)
 ```
 
+## Transcription & word-level captions
+
+```bash
+pip install faster-whisper                          # optional dependency
+python -m app.cli transcribe data/my_dance.mp4      # word timestamps -> SQLite
+python -m app.cli render data/my_dance.mp4 --segment-id 3 --subtitles
+```
+
+`analyze` also transcribes automatically when faster-whisper is installed and the video has audio (`transcription.enabled_in_analysis`). `--subtitles` burns karaoke-style captions: each caption shows up to `subtitles.max_words_per_caption` words and every word lights up (`subtitles.highlight_color`) exactly when it is spoken, positioned above the Shorts UI. Model size, language, device and caption styling live in `config/default.yaml`; the Whisper model downloads to `data/models/` on first use. Via the API: `POST /videos/{id}/transcribe`, `GET /videos/{id}/transcript`, and `"subtitles": {"enabled": true}` in the render request.
+
+## AI-edited segment previews
+
+```bash
+pip install gradio_client                        # optional dependency
+python -m app.cli previews data/my_dance.mp4     # after analyze
+```
+
+For every candidate segment the pipeline extracts one frame at the segment's **key moment** (`segments.key_moment`, the strongest-motion second, computed during analysis) and sends it to the configured Hugging Face Space (`frame_edit.space`, default `Gavss/Qwen-Image-Edit-2509-LoRAs-Fast`) with `frame_edit.prompt` (default *"Change the hair to pink."*). Results land in `data/previews/video_<id>/` and in `segments.keyframe_path` / `segments.edited_frame_path`; the Streamlit segments page shows the edited image next to each candidate (with a *Generate AI previews* button, and it's queued automatically after analysis when `frame_edit.enabled_in_analysis` is true). Via the API: `POST /videos/{id}/previews`, `GET /segments/{id}/preview?kind=edited|keyframe`. Set `HF_TOKEN` if the Space needs auth; endpoint/parameter names and extra Space arguments are configurable under `frame_edit` in `config/default.yaml`.
+
 ## Robustness notes
 
 - **No audio** → audio component skipped, weights renormalised, everything still works.
+- **No transcript / no faster-whisper / silent segment** → speech component and captions are skipped; nothing fails.
+- **No gradio_client / no network / Space error** → AI previews are skipped per segment (`segments.preview_error` keeps the reason); raw keyframes are still extracted locally.
 - **No visible person** → warning + centred static crop; short detection gaps reuse the last reliable position, long gaps ease back to frame centre.
 - **Memory** — video is streamed frame-by-frame in both analysis and render; nothing is fully loaded.
 - **Sampling** — analysis rate (`analysis.sample_fps`), pose stride and render pose stride are configurable for speed/quality trade-offs.
@@ -130,9 +161,9 @@ data/ (inputs, DB, thumbnails, models)   outputs/ (rendered MP4s)
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 66 tests: scoring, crop/zoom math, filenames, overlays
+python -m pytest tests/ -q     # 107 tests: scoring, crop/zoom math, filenames, overlays, transcripts, subtitles, previews
 ```
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) — Whisper subtitles, AI hooks/captions, multi-dancer selection, virality ranking from feedback, YouTube Data API upload & scheduling, cloud worker queue, GPU acceleration, retention-analytics feedback loop.
+See [ROADMAP.md](ROADMAP.md) — AI hooks/captions, multi-dancer selection, virality ranking from feedback, YouTube Data API upload & scheduling, cloud worker queue, GPU acceleration, retention-analytics feedback loop. (Whisper transcription & word-level subtitles: done.)

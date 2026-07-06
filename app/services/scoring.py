@@ -29,6 +29,7 @@ class ComponentScores:
     dancer_visibility: float
     framing: float
     visual_quality: float
+    speech: float | None = None  # None when no transcript is available
 
 
 def clip01(value: float) -> float:
@@ -66,6 +67,19 @@ def audio_energy_score(window_rms: np.ndarray | None, ref: tuple[float, float]) 
     if window_rms is None or window_rms.size == 0:
         return None
     return normalize_to_100(float(np.nanmean(window_rms)), *ref)
+
+
+def speech_score(
+    window_coverage: np.ndarray | None, full_coverage: float
+) -> float | None:
+    """Speech presence in the window; None when no transcript is available.
+
+    ``window_coverage`` holds the fraction (0–1) of each second covered by
+    speech; a window whose mean coverage reaches ``full_coverage`` scores 100.
+    """
+    if window_coverage is None or window_coverage.size == 0:
+        return None
+    return normalize_to_100(float(np.nanmean(window_coverage)), 0.0, full_coverage)
 
 
 def dancer_visibility_score(pose_visible: np.ndarray) -> float:
@@ -137,10 +151,26 @@ def total_score(components: ComponentScores, weights: ScoreWeights) -> float:
     ]
     if components.audio_energy is not None:
         pairs.append((components.audio_energy, weights.audio_energy))
+    if components.speech is not None:
+        pairs.append((components.speech, weights.speech))
     weight_sum = sum(w for _, w in pairs)
     if weight_sum <= 0:
         return 0.0
     return float(min(100.0, max(0.0, sum(v * w for v, w in pairs) / weight_sum)))
+
+
+def peak_motion_offset(window_motion: np.ndarray) -> float:
+    """Offset in seconds of the window's most representative key moment.
+
+    The centre of the strongest-motion second; falls back to the window
+    centre when motion data is empty, non-finite or flat.
+    """
+    if window_motion.size == 0:
+        return 0.0
+    finite = window_motion[np.isfinite(window_motion)]
+    if finite.size == 0 or float(np.max(finite)) <= float(np.min(finite)):
+        return float(window_motion.size) / 2.0
+    return float(np.nanargmax(window_motion)) + 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +243,9 @@ def build_reason(
 
     if components.visual_quality < 40:
         parts.append("footage is dark or soft")
+
+    if components.speech is not None and components.speech >= 60:
+        parts.append("contains vocals/speech")
 
     sentence = ", ".join(parts)
     if starts_on_beat:
