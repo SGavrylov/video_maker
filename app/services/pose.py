@@ -85,7 +85,16 @@ class PoseTracker:
         try:
             self._backend = _TasksBackend()
         except Exception as exc:
-            log.warning("mediapipe tasks backend unavailable; pose disabled", error=str(exc))
+            hint = ""
+            if "libGL" in str(exc) or "libEGL" in str(exc):
+                hint = (
+                    " (missing system GL libraries — install with: "
+                    "sudo apt-get install -y libgl1 libgles2 libegl1 libglib2.0-0)"
+                )
+            log.warning(
+                "mediapipe tasks backend unavailable; pose disabled" + hint,
+                error=str(exc),
+            )
 
     @property
     def available(self) -> bool:
