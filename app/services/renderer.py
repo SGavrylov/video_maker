@@ -246,7 +246,7 @@ def _render_pass(
         )
         assert proc.stdin is not None
 
-        flash = _flash_frame(segment, duration, out_w, out_h)
+        flash = _flash_frame(segment, duration, src_w, src_h)
 
         cap = cv2.VideoCapture(video["path"])
         if not cap.isOpened():
@@ -260,10 +260,11 @@ def _render_pass(
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     break
+                # Substitute the source frame with the edited keyframe during
+                # the flash; it then goes through the exact same crop/zoom
+                # pipeline as its neighbours, so the geometry matches.
                 if flash is not None and flash[1] <= i / fps < flash[2]:
-                    proc.stdin.write(flash[0])
-                    frames_written += 1
-                    continue
+                    frame = flash[0]
                 window = tracking.crop_track[i]
                 if zoom_cfg is not None and zoom_start is not None:
                     scale = crop_math.zoom_scale_at(i / fps, zoom_start, zoom_cfg)
@@ -294,12 +295,15 @@ def _render_pass(
 
 
 def _flash_frame(
-    segment: dict, duration: float, out_w: int, out_h: int
-) -> tuple[bytes, float, float] | None:
-    """Raw frame bytes + clip-relative interval for the edited-keyframe flash.
+    segment: dict, duration: float, src_w: int, src_h: int
+) -> tuple[np.ndarray, float, float] | None:
+    """Edited keyframe as a source-resolution frame + its clip-relative interval.
 
-    When the segment has an AI-edited keyframe, it is spliced into the
-    output for ~0.1 s at the segment's key moment (config: ``frame_edit``).
+    When the segment has an AI-edited keyframe, it replaces the source frame
+    for ~0.1 s at the segment's key moment (config: ``frame_edit``) and is
+    cropped/zoomed exactly like the surrounding frames. The image is brought
+    to source resolution first (the Space may return a rescaled variant of
+    the same aspect ratio).
     """
     cfg = get_settings().frame_edit
     if not cfg.insert_flash:
@@ -317,12 +321,13 @@ def _flash_frame(
     if image is None:
         log.warning("edited keyframe could not be read; skipping flash", path=path)
         return None
-    resized = cv2.resize(image, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+    if image.shape[1] != src_w or image.shape[0] != src_h:
+        image = cv2.resize(image, (src_w, src_h), interpolation=cv2.INTER_LINEAR)
     log.info(
         "edited-keyframe flash planned",
         at=round(interval[0], 2), seconds=round(interval[1] - interval[0], 2),
     )
-    return resized.tobytes(), interval[0], interval[1]
+    return image, interval[0], interval[1]
 
 
 def _subtitles_filter(
