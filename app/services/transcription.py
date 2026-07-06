@@ -164,46 +164,73 @@ def transcribe_video(video_path: str | Path) -> Transcript:
         models_dir = settings.paths.data_dir / "models"
         models_dir.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
-        model = WhisperModel(
-            cfg.model_size,
-            device=cfg.device,
-            compute_type=cfg.compute_type,
-            download_root=str(models_dir),
-        )
-        raw_segments, info = model.transcribe(
-            str(wav_path),
-            language=cfg.language or None,
-            beam_size=cfg.beam_size,
-            word_timestamps=True,
-            vad_filter=True,
-        )
-
-        segments: list[SpeechSegment] = []
-        for seg in raw_segments:  # generator: transcription happens here
-            words = tuple(
-                Word(text=w.word.strip(), start=float(w.start), end=float(w.end))
-                for w in (seg.words or [])
-                if w.word and w.word.strip()
+        try:
+            language, segments = _run_whisper(
+                wav_path, cfg, models_dir, cfg.device, cfg.compute_type
             )
-            text = seg.text.strip()
-            if not text:
-                continue
-            segments.append(
-                SpeechSegment(text=text, start=float(seg.start), end=float(seg.end), words=words)
+        except Exception as exc:
+            # `device: auto` picks CUDA on machines whose driver stack is
+            # incomplete (e.g. "libcublas.so.12 not found") and the failure
+            # only surfaces mid-transcription — retry once on plain CPU.
+            if cfg.device.lower() == "cpu":
+                raise
+            log.warning(
+                "whisper failed on configured device; retrying on CPU",
+                device=cfg.device, error=str(exc),
             )
+            language, segments = _run_whisper(wav_path, cfg, models_dir, "cpu", "int8")
 
     log.info(
         "transcription complete",
         segments=len(segments),
-        language=info.language,
+        language=language,
         seconds=round(time.monotonic() - started, 1),
     )
     return Transcript(
         available=True,
-        language=info.language,
+        language=language,
         model=cfg.model_size,
         segments=segments,
     )
+
+
+def _run_whisper(
+    wav_path: Path,
+    cfg: Any,
+    models_dir: Path,
+    device: str,
+    compute_type: str,
+) -> tuple[str | None, list[SpeechSegment]]:
+    """One full Whisper pass; the segment generator is drained here so any
+    backend failure raises inside this function (and can be retried on CPU)."""
+    model = WhisperModel(
+        cfg.model_size,
+        device=device,
+        compute_type=compute_type,
+        download_root=str(models_dir),
+    )
+    raw_segments, info = model.transcribe(
+        str(wav_path),
+        language=cfg.language or None,
+        beam_size=cfg.beam_size,
+        word_timestamps=True,
+        vad_filter=True,
+    )
+
+    segments: list[SpeechSegment] = []
+    for seg in raw_segments:  # generator: transcription happens here
+        words = tuple(
+            Word(text=w.word.strip(), start=float(w.start), end=float(w.end))
+            for w in (seg.words or [])
+            if w.word and w.word.strip()
+        )
+        text = seg.text.strip()
+        if not text:
+            continue
+        segments.append(
+            SpeechSegment(text=text, start=float(seg.start), end=float(seg.end), words=words)
+        )
+    return info.language, segments
 
 
 def transcribe_and_store(video_id: int, force: bool = False) -> dict[str, Any] | None:
