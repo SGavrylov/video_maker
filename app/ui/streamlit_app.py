@@ -141,13 +141,33 @@ def page_segments() -> None:
         st.warning("No candidates yet — start the analysis on page 1.")
         return
 
+    col_btn, col_note = st.columns([1, 3])
+    with col_btn:
+        if st.button("Generate AI previews (pink hair)"):
+            api_post(f"/videos/{video_id}/previews")
+            st.toast("Preview generation queued — refresh in a moment.")
+    with col_note:
+        st.caption("Extracts each segment's key moment and edits it via Qwen Image Edit.")
+
     selected: list[int] = st.session_state.setdefault("selected_segments", [])
     for seg in segments:
         with st.container(border=True):
-            col_thumb, col_body, col_pick = st.columns([1, 4, 1])
+            col_thumb, col_preview, col_body, col_pick = st.columns([1, 1, 3, 1])
             with col_thumb:
                 mid = (seg["start_time"] + seg["end_time"]) / 2
-                st.image(f"{API_URL}/videos/{video_id}/thumbnail?t={mid:.1f}")
+                st.image(f"{API_URL}/videos/{video_id}/thumbnail?t={mid:.1f}",
+                         caption="thumbnail")
+            with col_preview:
+                if seg.get("edited_frame_path"):
+                    st.image(f"{API_URL}/segments/{seg['id']}/preview?kind=edited",
+                             caption="AI preview (pink hair)")
+                elif seg.get("keyframe_path"):
+                    st.image(f"{API_URL}/segments/{seg['id']}/preview?kind=keyframe",
+                             caption="key moment (edit pending)")
+                elif seg.get("preview_error"):
+                    st.caption(f"preview failed: {seg['preview_error'][:120]}")
+                else:
+                    st.caption("no AI preview yet")
             with col_body:
                 st.markdown(
                     f"**Segment {seg['id']}** · {fmt_time(seg['start_time'])} → "

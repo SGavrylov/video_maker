@@ -164,6 +164,7 @@ def _score_window(
         "framing_score": round(framing, 2),
         "visual_quality_score": round(quality, 2),
         "speech_score": round(speech_val, 2) if speech_val is not None else None,
+        "key_moment": round(start + scoring.peak_motion_offset(timeline.motion[lo:hi]), 3),
         "starts_on_beat": False,
         "reason": "",  # filled after beat snapping
         "_components": components,
@@ -185,6 +186,10 @@ def _snap_to_beat(
             cand["start_time"] = round(new_start, 3)
             cand["end_time"] = round(new_end, 3)
             starts_on_beat = True
+    # keep the key moment inside the (possibly shifted) segment bounds
+    cand["key_moment"] = round(
+        min(max(cand["key_moment"], cand["start_time"]), cand["end_time"]), 3
+    )
     cand["starts_on_beat"] = starts_on_beat
     components: scoring.ComponentScores = cand.pop("_components")
     cand["reason"] = scoring.build_reason(

@@ -159,6 +159,20 @@ def total_score(components: ComponentScores, weights: ScoreWeights) -> float:
     return float(min(100.0, max(0.0, sum(v * w for v, w in pairs) / weight_sum)))
 
 
+def peak_motion_offset(window_motion: np.ndarray) -> float:
+    """Offset in seconds of the window's most representative key moment.
+
+    The centre of the strongest-motion second; falls back to the window
+    centre when motion data is empty, non-finite or flat.
+    """
+    if window_motion.size == 0:
+        return 0.0
+    finite = window_motion[np.isfinite(window_motion)]
+    if finite.size == 0 or float(np.max(finite)) <= float(np.min(finite)):
+        return float(window_motion.size) / 2.0
+    return float(np.nanargmax(window_motion)) + 0.5
+
+
 # ---------------------------------------------------------------------------
 # Candidate selection (non-max suppression on temporal overlap)
 # ---------------------------------------------------------------------------

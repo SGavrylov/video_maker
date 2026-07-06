@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS segments (
     visual_quality_score    REAL NOT NULL,
     starts_on_beat          INTEGER NOT NULL DEFAULT 0,
     speech_score            REAL,               -- NULL when no transcript exists
+    key_moment              REAL,               -- strongest-motion second inside the segment
+    keyframe_path           TEXT,               -- extracted frame at key_moment
+    edited_frame_path       TEXT,               -- AI-edited preview of the keyframe
+    preview_error           TEXT,               -- last preview-generation error, if any
     reason                  TEXT NOT NULL,
     created_at              TEXT NOT NULL DEFAULT (datetime('now'))
 );

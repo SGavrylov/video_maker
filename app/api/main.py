@@ -29,7 +29,12 @@ from app.services.transcription import whisper_available
 from app.settings import get_settings
 from app.utils.logging import configure_logging, get_logger
 from app.utils.naming import sanitize_stem
-from app.workers.queue import enqueue_analysis, enqueue_render, enqueue_transcription
+from app.workers.queue import (
+    enqueue_analysis,
+    enqueue_previews,
+    enqueue_render,
+    enqueue_transcription,
+)
 
 settings = get_settings()
 configure_logging(settings.logging.level, settings.logging.json_logs)
@@ -105,6 +110,9 @@ def analyze(video_id: int) -> VideoInfo:
         raise HTTPException(409, "Analysis already running")
     db.set_video_status(video_id, "analyzing")
     enqueue_analysis(video_id)
+    if settings.frame_edit.enabled_in_analysis:
+        # single worker thread -> runs right after the analysis job
+        enqueue_previews(video_id)
     refreshed = db.get_video(video_id)
     assert refreshed is not None
     return VideoInfo.model_validate(refreshed)
@@ -139,6 +147,35 @@ def transcript(video_id: int) -> TranscriptInfo:
     if row is None:
         raise HTTPException(404, "No transcript yet — POST /videos/{id}/transcribe first")
     return TranscriptInfo.model_validate(row)
+
+
+@app.post("/videos/{video_id}/previews")
+def previews(video_id: int, force: bool = False) -> dict[str, str]:
+    """Queue keyframe extraction + AI-edited previews for all segments."""
+    if db.get_video(video_id) is None:
+        raise HTTPException(404, "Video not found")
+    if not db.list_segments(video_id):
+        raise HTTPException(409, "No segments yet — run analysis first")
+    enqueue_previews(video_id, force=force)
+    return {"status": "queued"}
+
+
+@app.get("/segments/{segment_id}/preview")
+def segment_preview(segment_id: int, kind: str = "edited") -> FileResponse:
+    """Serve a segment's keyframe (`kind=keyframe`) or AI-edited preview."""
+    segment = db.get_segment(segment_id)
+    if segment is None:
+        raise HTTPException(404, "Segment not found")
+    if kind not in ("edited", "keyframe"):
+        raise HTTPException(422, "kind must be 'edited' or 'keyframe'")
+    path_value = segment.get("edited_frame_path" if kind == "edited" else "keyframe_path")
+    if not path_value:
+        raise HTTPException(404, f"No {kind} preview for this segment yet")
+    path = Path(path_value)
+    if not path.is_file():
+        raise HTTPException(410, "Preview file no longer exists")
+    media_type = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(path, media_type=media_type)
 
 
 @app.get("/videos/{video_id}/thumbnail")

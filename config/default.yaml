@@ -91,6 +91,24 @@ subtitles:
   # height from the bottom (kept above the Shorts UI).
   margin_fraction: 0.18
 
+frame_edit:
+  # After analysis, extract one keyframe at each candidate's key moment and
+  # generate an AI-edited preview of it via a Hugging Face Space running
+  # Qwen Image Edit. Requires `gradio_client` and network access; every
+  # failure degrades to "no preview" without breaking the pipeline.
+  enabled_in_analysis: true
+  space: Gavss/Qwen-Image-Edit-2509-LoRAs-Fast
+  # Gradio endpoint and parameter names on that Space (override if the
+  # Space's API differs).
+  api_name: /infer
+  image_param: input_image
+  prompt_param: prompt
+  prompt: "Change the hair to pink."
+  # Extra fixed keyword parameters forwarded to the Space, e.g.
+  # {num_inference_steps: 8, seed: 0}
+  extra_params: {}
+  timeout_seconds: 180
+
 crop:
   # Fraction of the source height each mode keeps (before 9:16 aspect fit).
   mode_height_fraction:

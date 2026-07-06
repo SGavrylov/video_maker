@@ -66,6 +66,10 @@ class SegmentInfo(BaseModel):
     framing_score: float
     visual_quality_score: float
     speech_score: float | None = None
+    key_moment: float | None = None
+    keyframe_path: str | None = None
+    edited_frame_path: str | None = None
+    preview_error: str | None = None
     starts_on_beat: bool = False
     reason: str
 

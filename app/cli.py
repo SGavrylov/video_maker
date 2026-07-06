@@ -24,6 +24,7 @@ from app.models.schemas import (
     TEXT_TEMPLATES,
     ZoomSettings,
 )
+from app.services.frame_edit import frame_edit_available, generate_segment_previews
 from app.services.inspector import inspect_video
 from app.services.renderer import render_segment
 from app.services.segmenter import analyze_video
@@ -63,7 +64,41 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     segments = analyze_video(video["id"], progress_cb=_print_progress)
     print()
     _print_segments(segments)
+    _maybe_generate_previews(video["id"])
     return 0
+
+
+def _maybe_generate_previews(video_id: int) -> None:
+    """After analysis, create keyframe + AI-edited previews when enabled."""
+    if not get_settings().frame_edit.enabled_in_analysis:
+        return
+    print("Generating keyframes and AI-edited previews (Qwen Image Edit)...")
+    segments = generate_segment_previews(video_id, progress_cb=_print_progress)
+    print()
+    edited = sum(1 for s in segments if s.get("edited_frame_path"))
+    failed = sum(1 for s in segments if s.get("preview_error"))
+    print(f"  previews: {edited}/{len(segments)} edited"
+          + (f" ({failed} failed — see segments table)" if failed else ""))
+
+
+def cmd_previews(args: argparse.Namespace) -> int:
+    video = _ensure_video(args.video)
+    segments = db.list_segments(video["id"])
+    if not segments:
+        print("No segments yet — run `analyze` first.", file=sys.stderr)
+        return 1
+    if not frame_edit_available():
+        print("Note: gradio_client is not installed — only raw keyframes will be "
+              "extracted (`pip install gradio_client` for AI edits).")
+    print(f"Generating previews for {len(segments)} segment(s)...")
+    segments = generate_segment_previews(video["id"], force=args.force,
+                                         progress_cb=_print_progress)
+    print()
+    for seg in segments:
+        status = (seg["edited_frame_path"] or seg["preview_error"]
+                  or seg["keyframe_path"] or "-")
+        print(f"  segment {seg['id']:>4} @ {seconds_to_hhmmss(seg['key_moment'] or 0)}: {status}")
+    return 0 if any(s.get("edited_frame_path") for s in segments) else 1
 
 
 def cmd_segments(args: argparse.Namespace) -> int:
@@ -124,6 +159,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"Analyzing video {video['id']}...")
         segments = analyze_video(video["id"], progress_cb=_print_progress)
         print()
+        _maybe_generate_previews(video["id"])
     _print_segments(segments)
 
     if args.top:
@@ -253,6 +289,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_transcribe.add_argument("--force", action="store_true",
                               help="Re-transcribe even if a transcript exists")
     p_transcribe.set_defaults(func=cmd_transcribe)
+
+    p_previews = sub.add_parser(
+        "previews",
+        help="Extract a keyframe per segment and create AI-edited previews (Qwen Edit)",
+    )
+    p_previews.add_argument("video")
+    p_previews.add_argument("--force", action="store_true",
+                            help="Regenerate previews that already exist")
+    p_previews.set_defaults(func=cmd_previews)
 
     p_render = sub.add_parser("render", help="Render one selected segment to 9:16 MP4")
     p_render.add_argument("video")

@@ -94,6 +94,17 @@ class SubtitlesConfig(BaseModel):
     margin_fraction: float = 0.18
 
 
+class FrameEditConfig(BaseModel):
+    enabled_in_analysis: bool = True
+    space: str = "Gavss/Qwen-Image-Edit-2509-LoRAs-Fast"
+    api_name: str = "/infer"
+    image_param: str = "input_image"
+    prompt_param: str = "prompt"
+    prompt: str = "Change the hair to pink."
+    extra_params: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: float = 180.0
+
+
 class CropConfig(BaseModel):
     mode_height_fraction: dict[str, float] = Field(
         default={"full_body": 1.0, "upper_body": 0.72, "close_up": 0.52}
@@ -155,6 +166,7 @@ class Settings(BaseSettings):
     scoring: ScoringConfig = ScoringConfig()
     transcription: TranscriptionConfig = TranscriptionConfig()
     subtitles: SubtitlesConfig = SubtitlesConfig()
+    frame_edit: FrameEditConfig = FrameEditConfig()
     crop: CropConfig = CropConfig()
     zoom: ZoomConfig = ZoomConfig()
     overlay: OverlayConfig = OverlayConfig()
