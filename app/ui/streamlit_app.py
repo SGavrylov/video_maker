@@ -187,6 +187,9 @@ def page_render_settings() -> None:
     with col1:
         crop_mode = st.radio("Crop mode", ["full_body", "upper_body", "close_up"], index=0)
         zoom_enabled = st.toggle("Smooth zoom at the best movement moment", value=False)
+        subtitles_enabled = st.toggle(
+            "Word-by-word captions (uses the Whisper transcript)", value=False
+        )
         resolution = st.selectbox("Output resolution", ["1080x1920", "720x1280"], index=0)
     with col2:
         templates: dict[str, str] = api_get("/templates")
@@ -212,6 +215,8 @@ def page_render_settings() -> None:
                 payload["overlay"] = {"text": text, "position": position}
             if zoom_enabled:
                 payload["zoom"] = {"enabled": True}
+            if subtitles_enabled:
+                payload["subtitles"] = {"enabled": True}
             api_post("/renders", payload)
         st.session_state["selected_segments"] = []
         st.success("Render jobs queued — watch them on the Render Queue page.")

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS segments (
     framing_score           REAL NOT NULL,
     visual_quality_score    REAL NOT NULL,
     starts_on_beat          INTEGER NOT NULL DEFAULT 0,
+    speech_score            REAL,               -- NULL when no transcript exists
     reason                  TEXT NOT NULL,
     created_at              TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS renders (
     crop_mode       TEXT NOT NULL,
     overlay_json    TEXT,               -- serialized overlay settings, NULL = no overlay
     zoom_json       TEXT,               -- serialized zoom settings, NULL = zoom disabled
+    subtitles_json  TEXT,               -- serialized subtitle settings, NULL = no captions
     output_width    INTEGER,            -- NULL = use configured default (1080)
     output_height   INTEGER,            -- NULL = use configured default (1920)
     output_path     TEXT,
@@ -55,3 +57,12 @@ CREATE TABLE IF NOT EXISTS renders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_renders_video ON renders(video_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS transcripts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id        INTEGER NOT NULL UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
+    language        TEXT,
+    model           TEXT,               -- whisper model size used
+    segments_json   TEXT NOT NULL,      -- [{text,start,end,words:[{text,start,end}]}]
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);

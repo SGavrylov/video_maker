@@ -7,6 +7,10 @@ mediapipe>=0.10.14
 librosa>=0.10.2
 soundfile>=0.12
 
+# Transcription & subtitles (optional at runtime — the pipeline degrades
+# gracefully when faster-whisper is not installed)
+faster-whisper>=1.0
+
 # Backend / config
 fastapi>=0.111
 uvicorn[standard]>=0.30

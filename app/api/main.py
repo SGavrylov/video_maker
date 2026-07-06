@@ -21,13 +21,15 @@ from app.models.schemas import (
     RenderRequest,
     SegmentInfo,
     TEXT_TEMPLATES,
+    TranscriptInfo,
     VideoInfo,
 )
 from app.services.inspector import inspect_video, thumbnail_for_time
+from app.services.transcription import whisper_available
 from app.settings import get_settings
 from app.utils.logging import configure_logging, get_logger
 from app.utils.naming import sanitize_stem
-from app.workers.queue import enqueue_analysis, enqueue_render
+from app.workers.queue import enqueue_analysis, enqueue_render, enqueue_transcription
 
 settings = get_settings()
 configure_logging(settings.logging.level, settings.logging.json_logs)
@@ -115,6 +117,30 @@ def segments(video_id: int) -> list[SegmentInfo]:
     return [SegmentInfo.model_validate(s) for s in db.list_segments(video_id)]
 
 
+@app.post("/videos/{video_id}/transcribe")
+def transcribe(video_id: int, force: bool = False) -> dict[str, str]:
+    """Queue Whisper transcription; poll GET /videos/{id}/transcript for the result."""
+    video = db.get_video(video_id)
+    if video is None:
+        raise HTTPException(404, "Video not found")
+    if not whisper_available():
+        raise HTTPException(501, "faster-whisper is not installed on the server")
+    if not video["has_audio"]:
+        raise HTTPException(422, "Video has no audio track")
+    enqueue_transcription(video_id, force=force)
+    return {"status": "queued"}
+
+
+@app.get("/videos/{video_id}/transcript", response_model=TranscriptInfo)
+def transcript(video_id: int) -> TranscriptInfo:
+    if db.get_video(video_id) is None:
+        raise HTTPException(404, "Video not found")
+    row = db.get_transcript(video_id)
+    if row is None:
+        raise HTTPException(404, "No transcript yet — POST /videos/{id}/transcribe first")
+    return TranscriptInfo.model_validate(row)
+
+
 @app.get("/videos/{video_id}/thumbnail")
 def thumbnail(video_id: int, t: float = 0.0) -> FileResponse:
     video = db.get_video(video_id)
@@ -143,6 +169,7 @@ def create_render(req: RenderRequest) -> RenderInfo:
         crop_mode=req.crop_mode.value,
         overlay=req.overlay.model_dump() if req.overlay else None,
         zoom=req.zoom.model_dump() if req.zoom and req.zoom.enabled else None,
+        subtitles=req.subtitles.model_dump() if req.subtitles and req.subtitles.enabled else None,
         output_width=req.output_width,
         output_height=req.output_height,
     )

@@ -19,6 +19,7 @@ from app.models import db
 from app.models.schemas import (
     CropMode,
     OverlaySettings,
+    SubtitleSettings,
     TextPosition,
     TEXT_TEMPLATES,
     ZoomSettings,
@@ -26,6 +27,7 @@ from app.models.schemas import (
 from app.services.inspector import inspect_video
 from app.services.renderer import render_segment
 from app.services.segmenter import analyze_video
+from app.services.transcription import transcribe_and_store, whisper_available
 from app.settings import get_settings
 from app.utils.logging import configure_logging, get_logger
 from app.utils.timecode import seconds_to_hhmmss
@@ -71,6 +73,28 @@ def cmd_segments(args: argparse.Namespace) -> int:
         print("No segments yet — run `analyze` first.")
         return 1
     _print_segments(segments)
+    return 0
+
+
+def cmd_transcribe(args: argparse.Namespace) -> int:
+    video = _ensure_video(args.video)
+    if not whisper_available():
+        print("faster-whisper is not installed — `pip install faster-whisper`.",
+              file=sys.stderr)
+        return 1
+    if not video["has_audio"]:
+        print("This video has no audio track; nothing to transcribe.", file=sys.stderr)
+        return 1
+    print(f"Transcribing video {video['id']}... (first run downloads the Whisper model)")
+    row = transcribe_and_store(video["id"], force=args.force)
+    if row is None:
+        print("Transcription produced no result.", file=sys.stderr)
+        return 1
+    print(f"language : {row['language'] or '?'}   model : {row['model']}   "
+          f"segments : {len(row['segments'])}")
+    for seg in row["segments"]:
+        print(f"  [{seconds_to_hhmmss(seg['start'])} - {seconds_to_hhmmss(seg['end'])}] "
+              f"{seg['text']}")
     return 0
 
 
@@ -146,12 +170,14 @@ def _create_render_job(video: dict, segment: dict, args: argparse.Namespace) -> 
         overlay = OverlaySettings(text=text, position=TextPosition(args.text_position))
 
     zoom = ZoomSettings() if args.zoom else None
+    subtitles = SubtitleSettings() if getattr(args, "subtitles", False) else None
     return db.create_render(
         video_id=video["id"],
         segment_id=segment["id"],
         crop_mode=args.crop_mode,
         overlay=overlay.model_dump() if overlay else None,
         zoom=zoom.model_dump() if zoom else None,
+        subtitles=subtitles.model_dump() if subtitles else None,
     )
 
 
@@ -193,6 +219,12 @@ def _add_render_options(parser: argparse.ArgumentParser) -> None:
                             help="Add a smooth zoom at the strongest movement moment")
     zoom_group.add_argument("--no-zoom", dest="zoom", action="store_false")
     parser.set_defaults(zoom=settings.zoom.enabled_by_default)
+    subs_group = parser.add_mutually_exclusive_group()
+    subs_group.add_argument("--subtitles", dest="subtitles", action="store_true",
+                            help="Burn word-level animated captions (needs a transcript; "
+                                 "run `transcribe` first or let `analyze` create one)")
+    subs_group.add_argument("--no-subtitles", dest="subtitles", action="store_false")
+    parser.set_defaults(subtitles=settings.subtitles.enabled_by_default)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -213,6 +245,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_segments = sub.add_parser("segments", help="List stored candidate segments")
     p_segments.add_argument("video")
     p_segments.set_defaults(func=cmd_segments)
+
+    p_transcribe = sub.add_parser(
+        "transcribe", help="Transcribe the audio with Whisper (word timestamps)"
+    )
+    p_transcribe.add_argument("video")
+    p_transcribe.add_argument("--force", action="store_true",
+                              help="Re-transcribe even if a transcript exists")
+    p_transcribe.set_defaults(func=cmd_transcribe)
 
     p_render = sub.add_parser("render", help="Render one selected segment to 9:16 MP4")
     p_render.add_argument("video")
