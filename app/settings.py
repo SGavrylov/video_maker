@@ -103,6 +103,8 @@ class FrameEditConfig(BaseModel):
     prompt: str = "Change the hair to pink."
     extra_params: dict[str, Any] = Field(default_factory=dict)
     timeout_seconds: float = 180.0
+    insert_flash: bool = True
+    flash_duration_seconds: float = 0.1
 
 
 class CropConfig(BaseModel):

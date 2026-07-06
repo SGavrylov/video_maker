@@ -17,6 +17,7 @@ Set ``HF_TOKEN`` in the environment if the Space requires authentication.
 
 from __future__ import annotations
 
+import inspect
 import os
 import shutil
 from pathlib import Path
@@ -49,6 +50,28 @@ def frame_edit_available() -> bool:
     return _GRADIO_AVAILABLE
 
 
+def flash_window(
+    key_moment: float | None,
+    segment_start: float,
+    clip_duration: float,
+    flash_seconds: float,
+) -> tuple[float, float] | None:
+    """Clip-relative [start, end) interval for the edited-keyframe flash.
+
+    Centred on the segment's key moment (falls back to the clip middle when
+    it is unknown), clamped so the whole flash stays inside the clip.
+    Returns None when the flash cannot fit or is disabled (length <= 0).
+    """
+    if flash_seconds <= 0.0 or clip_duration <= flash_seconds:
+        return None
+    if key_moment is None:
+        t = clip_duration / 2.0
+    else:
+        t = key_moment - segment_start
+    start = min(max(t - flash_seconds / 2.0, 0.0), clip_duration - flash_seconds)
+    return start, start + flash_seconds
+
+
 def first_image_path(result: Any) -> str | None:
     """Find the first local image file in a Gradio predict() result.
 
@@ -75,13 +98,35 @@ def first_image_path(result: Any) -> str | None:
     return None
 
 
+def _make_client(cfg: FrameEditConfig) -> Any:
+    """Construct a gradio_client.Client across library versions.
+
+    The auth kwarg was renamed over gradio_client releases (``hf_token`` →
+    ``token``) and ``verbose`` was dropped, so pass only kwargs the installed
+    version actually accepts.
+    """
+    accepted = inspect.signature(Client.__init__).parameters
+    kwargs: dict[str, Any] = {}
+    token = os.environ.get("HF_TOKEN") or None
+    if token:
+        for name in ("hf_token", "token"):
+            if name in accepted:
+                kwargs[name] = token
+                break
+        else:
+            log.warning("installed gradio_client has no token parameter; ignoring HF_TOKEN")
+    if "verbose" in accepted:
+        kwargs["verbose"] = False
+    return Client(cfg.space, **kwargs)
+
+
 def edit_frame(image_path: str | Path, out_path: str | Path, cfg: FrameEditConfig) -> Path:
     """Send one frame to the Qwen Edit Space and save the edited image."""
     if not _GRADIO_AVAILABLE:
         raise FrameEditError(
             "gradio_client is not installed — `pip install gradio_client`"
         )
-    client = Client(cfg.space, hf_token=os.environ.get("HF_TOKEN") or None, verbose=False)
+    client = _make_client(cfg)
     kwargs: dict[str, Any] = {
         cfg.image_param: handle_file(str(image_path)),
         cfg.prompt_param: cfg.prompt,

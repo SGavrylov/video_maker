@@ -4,6 +4,10 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     command: uvicorn app.api.main:app --host 0.0.0.0 --port 8000
+    environment:
+      # Hugging Face token for the AI-preview Space (optional).
+      # Set it in the host shell or in a .env file next to this compose file.
+      HF_TOKEN: ${HF_TOKEN:-}
     ports:
       - "8000:8000"
     volumes:

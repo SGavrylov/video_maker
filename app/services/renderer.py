@@ -26,6 +26,7 @@ from app.models import db
 from app.models.schemas import OverlaySettings, SubtitleSettings, ZoomSettings
 from app.services import crop as crop_math
 from app.services import subtitles as subtitles_svc
+from app.services.frame_edit import flash_window
 from app.services.overlay import build_drawtext_filter
 from app.services.pose import PoseTracker
 from app.services.transcription import transcript_from_row
@@ -245,6 +246,8 @@ def _render_pass(
         )
         assert proc.stdin is not None
 
+        flash = _flash_frame(segment, duration, out_w, out_h)
+
         cap = cv2.VideoCapture(video["path"])
         if not cap.isOpened():
             proc.kill()
@@ -257,6 +260,10 @@ def _render_pass(
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     break
+                if flash is not None and flash[1] <= i / fps < flash[2]:
+                    proc.stdin.write(flash[0])
+                    frames_written += 1
+                    continue
                 window = tracking.crop_track[i]
                 if zoom_cfg is not None and zoom_start is not None:
                     scale = crop_math.zoom_scale_at(i / fps, zoom_start, zoom_cfg)
@@ -284,6 +291,38 @@ def _render_pass(
         if frames_written == 0:
             raise RenderError("No frames were written (segment outside video bounds?)")
         log.info("encoded", frames=frames_written, output=str(out_path))
+
+
+def _flash_frame(
+    segment: dict, duration: float, out_w: int, out_h: int
+) -> tuple[bytes, float, float] | None:
+    """Raw frame bytes + clip-relative interval for the edited-keyframe flash.
+
+    When the segment has an AI-edited keyframe, it is spliced into the
+    output for ~0.1 s at the segment's key moment (config: ``frame_edit``).
+    """
+    cfg = get_settings().frame_edit
+    if not cfg.insert_flash:
+        return None
+    path = segment.get("edited_frame_path")
+    if not path or not Path(path).is_file():
+        return None
+    interval = flash_window(
+        segment.get("key_moment"), segment["start_time"], duration,
+        cfg.flash_duration_seconds,
+    )
+    if interval is None:
+        return None
+    image = cv2.imread(path, cv2.IMREAD_COLOR)
+    if image is None:
+        log.warning("edited keyframe could not be read; skipping flash", path=path)
+        return None
+    resized = cv2.resize(image, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+    log.info(
+        "edited-keyframe flash planned",
+        at=round(interval[0], 2), seconds=round(interval[1] - interval[0], 2),
+    )
+    return resized.tobytes(), interval[0], interval[1]
 
 
 def _subtitles_filter(
