@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from app.services import scoring
-from app.services.frame_edit import first_image_path
+from app.services.frame_edit import first_image_path, flash_window
 
 
 class TestPeakMotionOffset:
@@ -29,6 +29,31 @@ class TestPeakMotionOffset:
         motion = np.array([0.0, 0.0, 0.0, 9.0])
         offset = scoring.peak_motion_offset(motion)
         assert 0.0 <= offset <= motion.size
+
+
+class TestFlashWindow:
+    def test_centred_on_key_moment(self) -> None:
+        # segment 10..30, key moment at 15 -> clip-relative 5.0, flash 0.1 s
+        window = flash_window(15.0, 10.0, 20.0, 0.1)
+        assert window == pytest.approx((4.95, 5.05))
+
+    def test_clamped_at_clip_start(self) -> None:
+        window = flash_window(10.0, 10.0, 20.0, 0.1)
+        assert window == pytest.approx((0.0, 0.1))
+
+    def test_clamped_at_clip_end(self) -> None:
+        window = flash_window(30.0, 10.0, 20.0, 0.1)
+        assert window is not None
+        assert window[1] == pytest.approx(20.0)
+        assert window[1] - window[0] == pytest.approx(0.1)
+
+    def test_missing_key_moment_uses_clip_middle(self) -> None:
+        window = flash_window(None, 10.0, 20.0, 0.1)
+        assert window == pytest.approx((9.95, 10.05))
+
+    def test_disabled_or_too_short_clip(self) -> None:
+        assert flash_window(15.0, 10.0, 20.0, 0.0) is None
+        assert flash_window(15.0, 10.0, 0.05, 0.1) is None
 
 
 class TestFirstImagePath:

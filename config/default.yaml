@@ -108,6 +108,10 @@ frame_edit:
   # {num_inference_steps: 8, seed: 0}
   extra_params: {}
   timeout_seconds: 180
+  # Splice the edited keyframe into the rendered Short at the segment's
+  # key moment as a short "flash" (0 disables the effect).
+  insert_flash: true
+  flash_duration_seconds: 0.1
 
 crop:
   # Fraction of the source height each mode keeps (before 9:16 aspect fit).

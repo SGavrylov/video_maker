@@ -50,6 +50,28 @@ def frame_edit_available() -> bool:
     return _GRADIO_AVAILABLE
 
 
+def flash_window(
+    key_moment: float | None,
+    segment_start: float,
+    clip_duration: float,
+    flash_seconds: float,
+) -> tuple[float, float] | None:
+    """Clip-relative [start, end) interval for the edited-keyframe flash.
+
+    Centred on the segment's key moment (falls back to the clip middle when
+    it is unknown), clamped so the whole flash stays inside the clip.
+    Returns None when the flash cannot fit or is disabled (length <= 0).
+    """
+    if flash_seconds <= 0.0 or clip_duration <= flash_seconds:
+        return None
+    if key_moment is None:
+        t = clip_duration / 2.0
+    else:
+        t = key_moment - segment_start
+    start = min(max(t - flash_seconds / 2.0, 0.0), clip_duration - flash_seconds)
+    return start, start + flash_seconds
+
+
 def first_image_path(result: Any) -> str | None:
     """Find the first local image file in a Gradio predict() result.
 
